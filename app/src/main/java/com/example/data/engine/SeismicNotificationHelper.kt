@@ -191,7 +191,7 @@ object SeismicNotificationHelper {
             context = context,
             notifId = 999001,
             channelId = CHANNEL_INFO,
-            title = "TEST NOTIFICATION — Quake Alert",
+            title = "QUAKE ALERT — TEST",
             summary = "Uji saluran notifikasi Android berhasil.",
             bigBody = body,
             deepLinkQuakeId = null,

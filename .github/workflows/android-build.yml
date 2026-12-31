@@ -10,52 +10,104 @@ on:
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js for backend & rules tests
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
 
       - name: Setup JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
-      - name: Install explicit Android SDK packages
+      - name: Export Android SDK environment & install required packages
         run: |
-          sdkmanager --licenses || true
-          sdkmanager "platform-tools" "platforms;android-37" "build-tools;36.0.0"
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          export ANDROID_HOME="${SDK_DIR}"
+          export ANDROID_SDK_ROOT="${SDK_DIR}"
 
-      - name: Setup Node.js for backend & rules tests
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
+          echo "Accepting Android SDK licenses..."
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+          echo "Installing platform-tools, platforms;android-37.0, build-tools;36.0.0, build-tools;37.0.0..."
+          sdkmanager --install "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
+
+          echo "Installed SDK platforms and build-tools:"
+          ls -la "${SDK_DIR}/platforms" "${SDK_DIR}/build-tools"
+
+      - name: Ensure debug.keystore is available for debug signingConfig
+        run: |
+          set -euo pipefail
+          if [ ! -f "debug.keystore" ]; then
+            if [ -f "debug.keystore.base64" ]; then
+              echo "Decoding debug.keystore from debug.keystore.base64..."
+              base64 --decode debug.keystore.base64 > debug.keystore
+            else
+              echo "::warning::debug.keystore.base64 not found; generating ephemeral debug keystore (SHA-1 will differ from Firebase config)."
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+          ls -lh debug.keystore
+
+      - name: Ensure Gradle Wrapper is executable & print diagnostics
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew scripts/verify-android-build.sh
+          echo "=== ENVIRONMENT DIAGNOSTICS ==="
+          java -version
+          node --version
+          npm --version
+          echo "ANDROID_HOME=${ANDROID_HOME:-}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
+          ls -la . gradle/wrapper/ app/
+          ./gradlew --version
+          bash scripts/verify-android-build.sh prebuild
 
       - name: Run backend processor unit tests
         run: node --test backend/test/processor.test.js
 
-      - name: Ensure Gradle Wrapper is executable
-        run: chmod +x ./gradlew
+      - name: Run Android JVM unit tests (clean)
+        run: ./gradlew :app:testDebugUnitTest --no-daemon -Dorg.gradle.caching=false --stacktrace
 
-      - name: Run Android JVM unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+      - name: Build Debug APK (clean, full diagnostics)
+        run: ./gradlew :app:assembleDebug --no-daemon -Dorg.gradle.caching=false --stacktrace --info
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
-
-      - name: Prepare named APK artifact
+      - name: Verify APK output exists
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk QuakeAlertIndonesia-debug.apk
-          ls -lh QuakeAlertIndonesia-debug.apk
+          set -euo pipefail
+          bash scripts/verify-android-build.sh postbuild
+          ls -lah app/build/outputs/apk/debug/
 
       - name: Upload Debug APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: QuakeAlertIndonesia-debug
-          path: QuakeAlertIndonesia-debug.apk
+          name: quake-alert-indonesia-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Clean up temporary decoded debug keystore
+        if: always()
+        run: |
+          if [ -f "debug.keystore.base64" ] && [ -f "debug.keystore" ]; then
+            rm -f debug.keystore
+          fi

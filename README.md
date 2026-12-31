@@ -110,25 +110,31 @@ Di GitHub: **Settings → Secrets and variables → Actions → New repository s
 
 ## GitHub Actions
 
-- **Debug APK**: otomatis berjalan di setiap push/PR ke `main`/`master` via `.github/workflows/android-build.yml` dan menghasilkan artifact `QuakeAlertIndonesia-debug.apk`.
+- **Debug APK**: otomatis berjalan di setiap push/PR ke `main`/`master` via `.github/workflows/android-build.yml` dan menghasilkan artifact `quake-alert-indonesia-debug-apk` (berisi `app-debug.apk`).
 - **Signed Release APK**: otomatis berjalan saat tag versi di-push (`git tag v1.0.1 && git push origin v1.0.1`) atau manual via *workflow_dispatch* di `.github/workflows/android-release.yml`, lalu mengunggah `QuakeAlertIndonesia-vX.Y.Z.apk` ke artifact dan GitHub Release.
+- **Catatan API 37**: Android SDK package resmi untuk API 37 bernama `platforms;android-37.0` (bukan `platforms;android-37`).
+- **Debug Keystore di CI**: `debug.keystore` ada di `.gitignore`, sehingga workflow debug otomatis mendekode `debug.keystore.base64` menjadi `debug.keystore` sebelum `assembleDebug` lalu membersihkannya kembali setelah job selesai.
 
 ## Checklist Pengujian Android
 
-- [ ] `./gradlew :app:testDebugUnitTest` lulus
-- [ ] `node --test backend/test/processor.test.js` lulus
-- [ ] `./gradlew :app:assembleDebug` menghasilkan `app-debug.apk`
+- [x] `./gradlew :app:testDebugUnitTest` lulus
+- [x] `node --test backend/test/processor.test.js` lulus
+- [x] `./gradlew :app:assembleDebug` menghasilkan `app-debug.apk`
+- [ ] Push ke GitHub & verifikasi `android-build.yml` berstatus SUCCESS
 - [ ] Install APK pada perangkat Android 7.0–15+
 - [ ] Login Google berhasil & dashboard memuat data BMKG/USGS asli
 - [ ] Peta interaktif zoom/pan & ketuk marker membuka detail gempa
 - [ ] Filter riwayat (magnitudo, wilayah, sumber, tanggal, level risiko) bekerja
 - [ ] Izin lokasi GPS, pilih kota manual, dan nonaktifkan lokasi bekerja
-- [ ] Izin notifikasi diminta pada Android 13+ dan `Test Notification` muncul di status bar
-- [ ] Mode offline (airplane mode) menampilkan banner `DATA SOURCE TEMPORARILY UNAVAILABLE` dengan data terakhir
+- [ ] Izin notifikasi diminta pada Android 13+ dan `QUAKE ALERT — TEST` muncul di status bar
+- [ ] Mode offline (airplane mode) menampilkan banner peringatan sumber data dengan data terakhir
 
 ## Troubleshooting
 
+- **`Failed to find package 'platforms;android-37'`**: mulai API 37, gunakan `sdkmanager "platforms;android-37.0"`. Sudah diperbaiki di `.github/workflows/android-build.yml` dan `android-release.yml`.
+- **`Keystore file .../debug.keystore not found`**: workflow debug sudah otomatis mendekode `debug.keystore.base64` ke `debug.keystore`.
 - **`Permission denied` saat `./gradlew`**: jalankan `chmod +x ./gradlew` (sudah ditangani otomatis di GitHub Actions).
+- **Peringatan `Node.js 20 is deprecated` di GitHub Actions**: action sudah dinaikkan ke versi yang mendukung Node.js 24 (`actions/checkout@v6`, `actions/setup-node@v6`, `actions/setup-java@v6`, `actions/upload-artifact@v6`, `android-actions/setup-android@v4`).
 - **Release build gagal karena missing secret**: pastikan `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, dan `ANDROID_KEY_PASSWORD` sudah diatur di GitHub Secrets.
 - **Google Sign-In dibatalkan (`GetCredentialCancellationException`)**: daftarkan SHA-1 / SHA-256 keystore yang menandatangani APK di Firebase Console lalu unduh ulang `app/google-services.json`.
 - **Notifikasi tidak muncul di Android 13+**: aktifkan izin `POST_NOTIFICATIONS` di Pengaturan Aplikasi Android dan pastikan channel `QUAKE_ALERT_HIGH` tidak dibisukan sistem.
