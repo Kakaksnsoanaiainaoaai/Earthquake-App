@@ -24,9 +24,9 @@ import java.util.Locale
 import java.util.TimeZone
 
 object SeismicNotificationHelper {
-    const val CHANNEL_CRITICAL = "quake_alerts_critical"
-    const val CHANNEL_STANDARD = "quake_alerts_standard"
-    const val CHANNEL_TEST = "quake_alerts_test"
+    const val CHANNEL_HIGH = "QUAKE_ALERT_HIGH"
+    const val CHANNEL_NORMAL = "QUAKE_ALERT_NORMAL"
+    const val CHANNEL_INFO = "QUAKE_INFO"
     const val EXTRA_EARTHQUAKE_ID = "extra_earthquake_id"
 
     fun ensureChannels(context: Context) {
@@ -38,37 +38,39 @@ object SeismicNotificationHelper {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
-        val criticalChannel = NotificationChannel(
-            CHANNEL_CRITICAL,
-            "Peringatan Gempa Tinggi",
+        val highChannel = NotificationChannel(
+            CHANNEL_HIGH,
+            "QUAKE ALERT HIGH",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Peringatan segera untuk gempa signifikan, dekat, atau berpotensi tsunami"
+            description = "Peringatan gempa tingkat tinggi, dekat, atau berpotensi tsunami"
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 400, 150, 400, 150, 600)
             setSound(alarmSound, audioAttrs)
         }
 
-        val standardChannel = NotificationChannel(
-            CHANNEL_STANDARD,
-            "Info & Waspada Gempa",
+        val normalChannel = NotificationChannel(
+            CHANNEL_NORMAL,
+            "QUAKE ALERT NORMAL",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Pembaruan gempa yang memenuhi ambang magnitudo atau radius"
+            description = "Peringatan gempa waspada yang memenuhi ambang pengguna"
             enableVibration(true)
         }
 
-        val testChannel = NotificationChannel(
-            CHANNEL_TEST,
-            "Notifikasi Uji Sistem",
-            NotificationManager.IMPORTANCE_DEFAULT
+        val infoChannel = NotificationChannel(
+            CHANNEL_INFO,
+            "QUAKE INFO",
+            NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Khusus pengujian notifikasi dari Pengaturan atau Admin"
+            description = "Informasi gempa ringan dan notifikasi uji sistem tanpa suara keras"
+            setSound(null, null)
+            enableVibration(false)
         }
 
-        manager.createNotificationChannel(criticalChannel)
-        manager.createNotificationChannel(standardChannel)
-        manager.createNotificationChannel(testChannel)
+        manager.createNotificationChannel(highChannel)
+        manager.createNotificationChannel(normalChannel)
+        manager.createNotificationChannel(infoChannel)
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -82,55 +84,149 @@ object SeismicNotificationHelper {
         }
     }
 
+    fun channelForRiskLevel(level: Int): String = when {
+        level >= RiskLevel.PERINGATAN.level -> CHANNEL_HIGH
+        level == RiskLevel.WASPADA.level -> CHANNEL_NORMAL
+        else -> CHANNEL_INFO
+    }
+
     fun buildAlertContent(record: EarthquakeRecord, distanceKm: Double?): Pair<String, String> {
         val risk = record.riskEnum
         val prefix = when (risk) {
-            RiskLevel.PERINGATAN_TINGGI -> "PERINGATAN TINGGI GEMPA"
-            RiskLevel.PERINGATAN -> "PERINGATAN GEMPA"
+            RiskLevel.PERINGATAN_TINGGI -> "QUAKE ALERT — TINGGI"
+            RiskLevel.PERINGATAN -> "QUAKE ALERT"
             RiskLevel.WASPADA -> "WASPADA GEMPA"
             RiskLevel.INFO -> "INFO GEMPA"
         }
         val magStr = String.format(Locale.US, "M%.1f", record.magnitude)
         val depthStr = String.format(Locale.US, "%.0f km", record.depthKm)
-        val distLine = distanceKm?.let { String.format(Locale.US, "\nJarak: %.0f km", it) } ?: ""
+        val distLine = distanceKm?.let { String.format(Locale.US, "\nJarak Anda: %.0f km", it) } ?: ""
         val timeFmt = SimpleDateFormat("HH:mm:ss 'WIB'", Locale.forLanguageTag("id-ID")).apply {
             timeZone = TimeZone.getTimeZone("Asia/Jakarta")
         }
         val timeStr = timeFmt.format(Date(record.eventTimeMs))
         val sourcesStr = record.sources.joinToString(" + ").ifEmpty { "BMKG" }
-        val body = "$magStr — ${record.locationName}\nKedalaman: $depthStr$distLine\nWaktu: $timeStr • Sumber: $sourcesStr\nKetuk untuk melihat detail."
+        val body = "$magStr — ${record.locationName}\nKedalaman: $depthStr$distLine\nWaktu: $timeStr • Sumber: $sourcesStr"
         return prefix to body
     }
 
-    /**
-     * Dispatches a real Android system notification.
-     * Returns Pair(success, errorMessageOrNull).
-     */
+    fun buildUpdateContent(
+        record: EarthquakeRecord,
+        previousMag: Double,
+        previousDepthKm: Double,
+        tsunamiEscalated: Boolean
+    ): Pair<String, String> {
+        val title = "EARTHQUAKE UPDATE"
+        val details = buildList {
+            if (kotlin.math.abs(record.magnitude - previousMag) >= 0.3) {
+                add(
+                    "Magnitudo diperbarui: M${String.format(Locale.US, "%.1f", previousMag)} → M${String.format(Locale.US, "%.1f", record.magnitude)}"
+                )
+            }
+            if (kotlin.math.abs(record.depthKm - previousDepthKm) >= 25.0) {
+                add(
+                    "Kedalaman diperbarui: ${String.format(Locale.US, "%.0f", previousDepthKm)} km → ${String.format(Locale.US, "%.0f", record.depthKm)} km"
+                )
+            }
+            if (tsunamiEscalated) {
+                add("Status tsunami diperbarui: INFORMASI TSUNAMI TERSEDIA")
+            }
+        }.joinToString("\n")
+        val body = "$details\nLokasi: ${record.locationName}\nSumber: ${record.sources.joinToString(" + ")}"
+        return title to body
+    }
+
     fun showEarthquakeNotification(
         context: Context,
         record: EarthquakeRecord,
         distanceKm: Double?,
         settings: DeviceSettings
     ): Pair<Boolean, String?> {
+        val (title, body) = buildAlertContent(record, distanceKm)
+        return dispatchNotification(
+            context = context,
+            notifId = record.id.hashCode(),
+            channelId = channelForRiskLevel(record.riskLevel),
+            title = title,
+            summary = "${String.format(Locale.US, "M%.1f", record.magnitude)} — ${record.locationName}",
+            bigBody = body,
+            deepLinkQuakeId = record.id,
+            highPriority = record.riskLevel >= RiskLevel.PERINGATAN.level,
+            soundEnabled = settings.soundEnabled && record.riskLevel >= RiskLevel.WASPADA.level,
+            vibrationEnabled = settings.vibrationEnabled && record.riskLevel >= RiskLevel.WASPADA.level
+        )
+    }
+
+    fun showEarthquakeUpdateNotification(
+        context: Context,
+        record: EarthquakeRecord,
+        previousMag: Double,
+        previousDepthKm: Double,
+        tsunamiEscalated: Boolean,
+        settings: DeviceSettings
+    ): Pair<Boolean, String?> {
+        val (title, body) = buildUpdateContent(record, previousMag, previousDepthKm, tsunamiEscalated)
+        return dispatchNotification(
+            context = context,
+            notifId = "${record.id}_upd_${(record.magnitude * 10).toInt()}".hashCode(),
+            channelId = if (tsunamiEscalated || record.riskLevel >= RiskLevel.PERINGATAN.level) CHANNEL_HIGH else CHANNEL_NORMAL,
+            title = title,
+            summary = "M${String.format(Locale.US, "%.1f", record.magnitude)} — ${record.locationName}",
+            bigBody = body,
+            deepLinkQuakeId = record.id,
+            highPriority = tsunamiEscalated || record.riskLevel >= RiskLevel.PERINGATAN.level,
+            soundEnabled = settings.soundEnabled,
+            vibrationEnabled = settings.vibrationEnabled
+        )
+    }
+
+    fun showTestNotification(
+        context: Context,
+        settings: DeviceSettings
+    ): Pair<Boolean, String?> {
+        val body = "Ini adalah TEST NOTIFICATION (bukan gempa asli). " +
+            "Ambang aktif: M${String.format(Locale.US, "%.1f", settings.minimumMagnitude)} • " +
+            "Radius: ${settings.alertRadiusKm} km."
+        return dispatchNotification(
+            context = context,
+            notifId = 999001,
+            channelId = CHANNEL_INFO,
+            title = "TEST NOTIFICATION — Quake Alert",
+            summary = "Uji saluran notifikasi Android berhasil.",
+            bigBody = body,
+            deepLinkQuakeId = null,
+            highPriority = false,
+            soundEnabled = false,
+            vibrationEnabled = false
+        )
+    }
+
+    private fun dispatchNotification(
+        context: Context,
+        notifId: Int,
+        channelId: String,
+        title: String,
+        summary: String,
+        bigBody: String,
+        deepLinkQuakeId: String?,
+        highPriority: Boolean,
+        soundEnabled: Boolean,
+        vibrationEnabled: Boolean
+    ): Pair<Boolean, String?> {
         ensureChannels(context)
         if (!hasNotificationPermission(context)) {
             return false to "Izin notifikasi sistem belum diberikan"
         }
 
-        val (title, body) = buildAlertContent(record, distanceKm)
-        val channelId = if (record.riskLevel >= RiskLevel.PERINGATAN.level) {
-            CHANNEL_CRITICAL
-        } else {
-            CHANNEL_STANDARD
-        }
-
         val detailIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(EXTRA_EARTHQUAKE_ID, record.id)
+            if (!deepLinkQuakeId.isNullOrBlank()) {
+                putExtra(EXTRA_EARTHQUAKE_ID, deepLinkQuakeId)
+            }
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
-            record.id.hashCode(),
+            notifId,
             detailIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -138,76 +234,29 @@ object SeismicNotificationHelper {
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentText("${String.format(Locale.US, "M%.1f", record.magnitude)} — ${record.locationName}")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(
-                if (record.riskLevel >= RiskLevel.PERINGATAN.level)
-                    NotificationCompat.PRIORITY_HIGH
-                else
-                    NotificationCompat.PRIORITY_DEFAULT
-            )
+            .setContentText(summary)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigBody))
+            .setPriority(if (highPriority) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .addAction(0, "Lihat Detail", pendingIntent)
 
-        if (!settings.soundEnabled) {
+        if (!deepLinkQuakeId.isNullOrBlank()) {
+            builder.addAction(0, "Lihat Detail", pendingIntent)
+        }
+        if (!soundEnabled) {
             builder.setSilent(true)
         }
-        if (settings.vibrationEnabled && settings.soundEnabled) {
+        if (vibrationEnabled && soundEnabled) {
             builder.setVibrate(longArrayOf(0, 350, 150, 400))
         }
 
         return try {
-            NotificationManagerCompat.from(context).notify(record.id.hashCode(), builder.build())
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
             true to null
         } catch (e: SecurityException) {
             false to (e.localizedMessage ?: "SecurityException saat mengirim notifikasi")
         } catch (e: Exception) {
             false to (e.localizedMessage ?: "Gagal menampilkan notifikasi")
-        }
-    }
-
-    fun showTestNotification(
-        context: Context,
-        settings: DeviceSettings
-    ): Pair<Boolean, String?> {
-        ensureChannels(context)
-        if (!hasNotificationPermission(context)) {
-            return false to "Izin notifikasi sistem belum diberikan"
-        }
-
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            999001,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val body = "Ini adalah NOTIFIKASI UJI (bukan gempa asli). " +
-            "Ambang aktif: M${String.format(Locale.US, "%.1f", settings.minimumMagnitude)} • " +
-            "Radius: ${settings.alertRadiusKm} km."
-
-        val builder = NotificationCompat.Builder(context, CHANNEL_TEST)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("[TEST] Quake Alert Indonesia")
-            .setContentText("Uji saluran notifikasi berhasil aktif.")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-
-        if (!settings.soundEnabled) {
-            builder.setSilent(true)
-        }
-
-        return try {
-            NotificationManagerCompat.from(context).notify(999001, builder.build())
-            true to null
-        } catch (e: Exception) {
-            false to (e.localizedMessage ?: "Gagal mengirim notifikasi uji")
         }
     }
 }

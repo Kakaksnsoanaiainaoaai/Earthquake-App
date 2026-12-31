@@ -86,6 +86,7 @@ fun DashboardScreen(
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val earthquakesState by viewModel.earthquakesState.collectAsStateWithLifecycle()
     val groundedNews by viewModel.groundedNewsState.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isDeviceOnline.collectAsStateWithLifecycle()
 
     val earthquakes = (earthquakesState as? UiState.Success)?.data.orEmpty()
     val latest = earthquakes.firstOrNull()
@@ -170,16 +171,19 @@ fun DashboardScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SystemStatusPill(state = polling.overallState, isSyncing = polling.isSyncing)
+                SystemStatusPill(
+                    state = if (!isOnline) DataSourceState.OFFLINE else polling.overallState,
+                    isSyncing = polling.isSyncing
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SourceHealthChip("BMKG", polling.bmkgHealth.reachable)
-                    SourceHealthChip("USGS", polling.usgsHealth.reachable)
+                    SourceHealthChip("BMKG", isOnline && polling.bmkgHealth.reachable)
+                    SourceHealthChip("USGS", isOnline && polling.usgsHealth.reachable)
                 }
             }
         }
 
-        // Offline Warning Banner
-        if (polling.overallState == DataSourceState.OFFLINE) {
+        // Offline / Unavailable Warning Banner
+        if (!isOnline || polling.overallState == DataSourceState.OFFLINE) {
             item {
                 SourceUnavailableBanner(onRetry = { viewModel.refreshNow() })
             }

@@ -67,7 +67,10 @@ fun AdminMonitoringScreen(
     val earthquakes = (eqState as? UiState.Success)?.data.orEmpty()
     val notifLogs = (notifState as? UiState.Success)?.data.orEmpty()
     val sysLogs = (sysState as? UiState.Success)?.data.orEmpty()
+    val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val notifPermOk = SeismicNotificationHelper.hasNotificationPermission(context)
+    val sentCount = notifLogs.count { it.status == "SENT" && !it.testNotification }
+    val failedCount = notifLogs.count { it.status == "FAILED" }
 
     LazyColumn(
         modifier = Modifier
@@ -106,11 +109,21 @@ fun AdminMonitoringScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("STATUS KOMPONEN SISTEM", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
-                    StatusRow("System Status", if (polling.overallState != DataSourceState.OFFLINE) "OPERATIONAL" else "DEGRADED", polling.overallState != DataSourceState.OFFLINE)
+                    StatusRow(
+                        "Android App Version",
+                        "v${com.example.BuildConfig.VERSION_NAME} (${com.example.BuildConfig.VERSION_CODE})",
+                        true
+                    )
+                    StatusRow("System Status", if (polling.overallState != DataSourceState.OFFLINE) "OPERATIONAL" else "OFFLINE", polling.overallState != DataSourceState.OFFLINE)
                     StatusRow("BMKG Status", if (polling.bmkgHealth.reachable) "ONLINE (${polling.bmkgHealth.eventCount} event)" else (polling.bmkgHealth.lastError ?: "OFFLINE"), polling.bmkgHealth.reachable)
                     StatusRow("USGS Status", if (polling.usgsHealth.reachable) "ONLINE (${polling.usgsHealth.eventCount} event)" else (polling.usgsHealth.lastError ?: "OFFLINE"), polling.usgsHealth.reachable)
                     StatusRow("Database (Firestore)", if (eqState !is UiState.Error) "CONNECTED" else "ERROR", eqState !is UiState.Error)
                     StatusRow("Notification Service", if (notifPermOk) "READY" else "PERMISSION DENIED", notifPermOk)
+                    StatusRow(
+                        "Device Token",
+                        if (!settings.deviceToken.isNullOrBlank()) "REGISTERED" else "PENDING",
+                        !settings.deviceToken.isNullOrBlank()
+                    )
                 }
             }
         }
@@ -119,12 +132,16 @@ fun AdminMonitoringScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MetricCell("Last BMKG Fetch", FormatUtils.formatRelativeAgo(polling.bmkgHealth.lastFetchMs), Modifier.weight(1f))
-                    MetricCell("Last USGS Fetch", FormatUtils.formatRelativeAgo(polling.usgsHealth.lastFetchMs), Modifier.weight(1f))
+                    MetricCell("Last BMKG Sync", FormatUtils.formatRelativeAgo(polling.bmkgHealth.lastFetchMs), Modifier.weight(1f))
+                    MetricCell("Last USGS Sync", FormatUtils.formatRelativeAgo(polling.usgsHealth.lastFetchMs), Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCell("Notif Sent", "$sentCount", Modifier.weight(1f), valueColor = StatusActiveGreen)
+                    MetricCell("Notif Failed", "$failedCount", Modifier.weight(1f), valueColor = if (failedCount > 0) RiskTinggiColor else MaterialTheme.colorScheme.onSurface)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MetricCell("Total Events", "${earthquakes.size}", Modifier.weight(1f))
-                    MetricCell("Total Notifikasi", "${notifLogs.size}", Modifier.weight(1f))
+                    MetricCell("Total Logs", "${notifLogs.size}", Modifier.weight(1f))
                 }
                 MetricCell(
                     label = "Last Processed Earthquake",

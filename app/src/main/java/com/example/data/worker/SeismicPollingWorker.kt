@@ -78,11 +78,15 @@ class SeismicPollingWorker(
                 .setConstraints(constraints)
                 .build()
 
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                UNIQUE_WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
-                request
-            )
+            try {
+                WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                    UNIQUE_WORK_NAME,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    request
+                )
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "WorkManager not initialized in current environment; skipping periodic schedule", e)
+            }
         }
     }
 }

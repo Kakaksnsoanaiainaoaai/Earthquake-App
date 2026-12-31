@@ -1,0 +1,14 @@
+{
+  "name": "quake-alert-indonesia-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent 24/7 BMKG + USGS seismic monitoring worker with deduplication, /health endpoint, and FCM push delivery.",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/processor.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

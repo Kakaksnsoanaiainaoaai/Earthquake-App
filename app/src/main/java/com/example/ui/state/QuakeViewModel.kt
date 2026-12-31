@@ -84,6 +84,13 @@ class QuakeViewModel(
     private val _detailGroundingState = MutableStateFlow<Map<String, UiState<GroundedSummary>>>(emptyMap())
     val detailGroundingState: StateFlow<Map<String, UiState<GroundedSummary>>> = _detailGroundingState.asStateFlow()
 
+    val isDeviceOnline: StateFlow<Boolean> = com.example.data.engine.NetworkMonitor.observeOnline(appContext)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = true
+        )
+
     // Two-tier Firestore Flow unwrapping (never swallows CancellationException!)
     val settingsState: StateFlow<DeviceSettings> = repository.observeSettings(uid)
         .map { it ?: DeviceSettings(userId = uid) }

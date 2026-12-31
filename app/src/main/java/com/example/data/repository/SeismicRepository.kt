@@ -461,6 +461,20 @@ class SeismicRepository(
         }
         val wasInitialSeed = existingDocs.isEmpty()
 
+        // 4b. Load previously notified event keys for strict deduplication
+        val notifCol = userRoot(uid).collection("notification_logs")
+        val notifiedKeys = try {
+            notifCol.limit(200).get().await().documents
+                .filter { it.getBoolean("testNotification") != true && it.getString("status") == "SENT" }
+                .mapNotNull { it.getString("earthquakeId") }
+                .toMutableSet()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, notifCol.path)
+            mutableSetOf()
+        }
+
         val userCoords = EarthquakeProcessor.extractUserCoordinates(settings)
         var newEventsCount = 0
         var notifSentCount = 0
@@ -477,7 +491,7 @@ class SeismicRepository(
                     docRef.set(createMap).await()
                     newEventsCount++
 
-                    if (!wasInitialSeed && allowRealNotifications) {
+                    if (!wasInitialSeed && allowRealNotifications && !EarthquakeProcessor.isAlreadyNotified(notifiedKeys, docId)) {
                         val distKm = userCoords?.let { (uLat, uLon) ->
                             EarthquakeProcessor.haversineKm(uLat, uLon, record.latitude, record.longitude)
                         }
@@ -501,6 +515,7 @@ class SeismicRepository(
                                 errorMessage = err
                             )
                             if (sent) {
+                                notifiedKeys.add(docId)
                                 notifSentCount++
                                 recordSystemLog(
                                     uid, "NOTIFY_SENT", "NOTIFIER",
@@ -518,10 +533,14 @@ class SeismicRepository(
                     // Only update if new source merged or key fields changed
                     val prevSources = (existing.get("sources") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
                     val prevRisk = (existing.get("riskLevel") as? Number)?.toInt() ?: 0
+                    val prevMag = (existing.get("magnitude") as? Number)?.toDouble() ?: record.magnitude
+                    val prevDepth = (existing.get("depthKm") as? Number)?.toDouble() ?: record.depthKm
                     val prevTsunami = existing.getString("tsunamiStatus") ?: ""
                     val prevShakemap = existing.getString("shakemapUrl")
                     val changed = prevSources.toSet() != record.sources.toSet() ||
                         prevRisk != record.riskLevel ||
+                        kotlin.math.abs(prevMag - record.magnitude) >= 0.05 ||
+                        kotlin.math.abs(prevDepth - record.depthKm) >= 1.0 ||
                         prevTsunami != record.tsunamiStatus ||
                         (prevShakemap.isNullOrBlank() && !record.shakemapUrl.isNullOrBlank())
 
@@ -545,6 +564,49 @@ class SeismicRepository(
                         record.bmkgRefId?.take(125)?.let { updateMap["bmkgRefId"] = it }
                         record.usgsRefId?.take(125)?.let { updateMap["usgsRefId"] = it }
                         docRef.update(updateMap).await()
+                        recordSystemLog(
+                            uid, "EVENT_UPDATE", "PROCESSOR",
+                            "Parameter diperbarui: ${record.locationName} (M${String.format(Locale.US, "%.1f", prevMag)} -> M${String.format(Locale.US, "%.1f", record.magnitude)})"
+                        )
+
+                        // Only send update notification on SIGNIFICANT parameter change & deduplicate by revision key
+                        val tsunamiEscalated = prevTsunami != com.example.data.model.TsunamiStatus.AVAILABLE.code &&
+                            record.tsunamiStatus == com.example.data.model.TsunamiStatus.AVAILABLE.code
+                        val revKey = "${docId}_m${(record.magnitude * 10).toInt()}"
+                        if (!wasInitialSeed && allowRealNotifications &&
+                            EarthquakeProcessor.shouldNotifySignificantUpdate(prevMag, prevDepth, prevTsunami, record) &&
+                            !EarthquakeProcessor.isAlreadyNotified(notifiedKeys, revKey)
+                        ) {
+                            val distKm = userCoords?.let { (uLat, uLon) ->
+                                EarthquakeProcessor.haversineKm(uLat, uLon, record.latitude, record.longitude)
+                            }
+                            if (EarthquakeProcessor.shouldNotifyUser(record, settings, distKm)) {
+                                val (title, body) = SeismicNotificationHelper.buildUpdateContent(
+                                    record, prevMag, prevDepth, tsunamiEscalated
+                                )
+                                val (sent, err) = SeismicNotificationHelper.showEarthquakeUpdateNotification(
+                                    context, record, prevMag, prevDepth, tsunamiEscalated, settings
+                                )
+                                recordNotificationLog(
+                                    uid = uid,
+                                    earthquakeId = revKey,
+                                    title = title,
+                                    body = body,
+                                    magnitude = record.magnitude,
+                                    depthKm = record.depthKm,
+                                    distanceKm = distKm,
+                                    riskLevel = record.riskLevel,
+                                    source = record.sources.joinToString("+"),
+                                    status = if (sent) "SENT" else "FAILED",
+                                    testNotification = false,
+                                    errorMessage = err
+                                )
+                                if (sent) {
+                                    notifiedKeys.add(revKey)
+                                    notifSentCount++
+                                }
+                            }
+                        }
                     }
                 }
             } catch (e: CancellationException) {

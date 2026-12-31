@@ -370,6 +370,32 @@ object EarthquakeProcessor {
         return meetsMinMag && record.riskLevel >= RiskLevel.PERINGATAN.level
     }
 
+    /**
+     * Determines whether an earthquake parameter revision is significant enough
+     * to send an EARTHQUAKE UPDATE notification (avoids noisy minor updates).
+     */
+    fun shouldNotifySignificantUpdate(
+        previousMag: Double,
+        previousDepthKm: Double,
+        previousTsunamiStatus: String,
+        updated: EarthquakeRecord
+    ): Boolean {
+        val magDelta = abs(updated.magnitude - previousMag)
+        val depthDelta = abs(updated.depthKm - previousDepthKm)
+        val tsunamiEscalated = previousTsunamiStatus != TsunamiStatus.AVAILABLE.code &&
+            updated.tsunamiStatus == TsunamiStatus.AVAILABLE.code
+        return magDelta >= 0.3 || depthDelta >= 25.0 || tsunamiEscalated
+    }
+
+    /**
+     * Checks whether this device has already received a non-test notification
+     * for the given event ID (or revision key).
+     */
+    fun isAlreadyNotified(
+        notifiedEventIds: Set<String>,
+        eventKey: String
+    ): Boolean = notifiedEventIds.contains(eventKey)
+
     fun extractUserCoordinates(settings: DeviceSettings?): Pair<Double, Double>? {
         if (settings == null) return null
         if (LocationMode.fromCode(settings.locationMode) == LocationMode.DISABLED) return null
