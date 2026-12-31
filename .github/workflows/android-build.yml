@@ -88,18 +88,24 @@ jobs:
           npm --version
           echo "ANDROID_HOME=${ANDROID_HOME:-}"
           echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
-          ls -la . gradle/wrapper/ app/
+          echo "RAM:"
+          free -h || true
+          ls -la . gradle/wrapper/ app/ app/src/main/res/values/
           ./gradlew --version
           bash scripts/verify-android-build.sh prebuild
 
       - name: Run backend processor unit tests
         run: node --test backend/test/processor.test.js
 
-      - name: Run Android JVM unit tests (clean)
-        run: ./gradlew :app:testDebugUnitTest --no-daemon -Dorg.gradle.caching=false --stacktrace
-
-      - name: Build Debug APK (clean, full diagnostics)
-        run: ./gradlew :app:assembleDebug --no-daemon -Dorg.gradle.caching=false --stacktrace --info
+      - name: Build Debug APK (clean)
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            -Dorg.gradle.caching=false \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
+            --stacktrace 2>&1 | tee build-debug.log
 
       - name: Verify APK output exists
         run: |
@@ -114,6 +120,43 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Run Android JVM unit tests (clean)
+        run: |
+          set -euo pipefail
+          ./gradlew :app:testDebugUnitTest \
+            --no-daemon \
+            --no-configuration-cache \
+            -Dorg.gradle.caching=false \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
+            --stacktrace 2>&1 | tee test-debug.log
+
+      - name: Print concise root-cause summary on failure
+        if: failure()
+        run: |
+          echo "### CI Failure Root Cause Summary" >> "$GITHUB_STEP_SUMMARY"
+          for LOG in build-debug.log test-debug.log; do
+            if [ -f "$LOG" ]; then
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "#### $LOG" >> "$GITHUB_STEP_SUMMARY"
+              echo '```text' >> "$GITHUB_STEP_SUMMARY"
+              grep -nE "FAILURE:|What went wrong:|Execution failed for task|Could not resolve|Caused by:|^e: |FAILED$|BUILD FAILED|OutOfMemoryError" "$LOG" | head -n 50 | tee -a "$GITHUB_STEP_SUMMARY" || true
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+              echo "=== KEY ERROR LINES FROM $LOG ==="
+              grep -nE "FAILURE:|What went wrong:|Execution failed for task|Could not resolve|Caused by:|^e: |FAILED$|BUILD FAILED|OutOfMemoryError" "$LOG" | head -n 50 || true
+            fi
+          done
+
+      - name: Upload failure diagnostic logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ci-failure-logs
+          path: |
+            build-debug.log
+            test-debug.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Clean up temporary decoded debug keystore
         if: always()
