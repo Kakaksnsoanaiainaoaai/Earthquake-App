@@ -1,0 +1,162 @@
+{
+  "entities": {
+    "DeviceSettings": {
+      "title": "DeviceSettings",
+      "description": "User alert preferences, private location, and notification thresholds",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "notificationsEnabled": { "type": "boolean" },
+        "nearQuakeAlert": { "type": "boolean" },
+        "majorQuakeAlert": { "type": "boolean" },
+        "allQuakesAlert": { "type": "boolean" },
+        "soundEnabled": { "type": "boolean" },
+        "vibrationEnabled": { "type": "boolean" },
+        "minimumMagnitude": { "type": "number" },
+        "alertRadiusKm": { "type": "integer" },
+        "locationMode": { "type": "string", "enum": ["AUTO", "MANUAL", "DISABLED"] },
+        "userLat": { "type": "number" },
+        "userLon": { "type": "number" },
+        "userLocationLabel": { "type": "string" },
+        "pollingIntervalSec": { "type": "integer" },
+        "deviceToken": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId",
+        "notificationsEnabled",
+        "nearQuakeAlert",
+        "majorQuakeAlert",
+        "allQuakesAlert",
+        "soundEnabled",
+        "vibrationEnabled",
+        "minimumMagnitude",
+        "alertRadiusKm",
+        "locationMode",
+        "pollingIntervalSec",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EarthquakeRecord": {
+      "title": "EarthquakeRecord",
+      "description": "Deduplicated seismic event merged from BMKG and USGS feeds",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "externalId": { "type": "string" },
+        "sources": { "type": "array", "description": "Up to 2 sources: BMKG, USGS" },
+        "magnitude": { "type": "number" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "depthKm": { "type": "number" },
+        "locationName": { "type": "string" },
+        "eventTimeMs": { "type": "integer" },
+        "tsunamiStatus": { "type": "string", "enum": ["NONE", "AVAILABLE", "UNKNOWN"] },
+        "tsunamiMessage": { "type": "string" },
+        "feltReport": { "type": "string" },
+        "shakemapUrl": { "type": "string" },
+        "bmkgRefId": { "type": "string" },
+        "usgsRefId": { "type": "string" },
+        "inIndonesia": { "type": "boolean" },
+        "riskLevel": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId",
+        "externalId",
+        "sources",
+        "magnitude",
+        "latitude",
+        "longitude",
+        "depthKm",
+        "locationName",
+        "eventTimeMs",
+        "tsunamiStatus",
+        "inIndonesia",
+        "riskLevel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotificationLog": {
+      "title": "NotificationLog",
+      "description": "Audit record for earthquake notifications and clearly flagged test notifications",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "earthquakeId": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "magnitude": { "type": "number" },
+        "depthKm": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "riskLevel": { "type": "integer" },
+        "source": { "type": "string" },
+        "status": { "type": "string", "enum": ["SENT", "SKIPPED", "FAILED", "TEST"] },
+        "testNotification": { "type": "boolean" },
+        "errorMessage": { "type": "string" },
+        "sentAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId",
+        "earthquakeId",
+        "title",
+        "body",
+        "magnitude",
+        "depthKm",
+        "riskLevel",
+        "source",
+        "status",
+        "testNotification",
+        "sentAt"
+      ]
+    },
+    "SystemLog": {
+      "title": "SystemLog",
+      "description": "Operational telemetry log for API fetches, duplicates, updates, and errors",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": [
+            "API_FETCH",
+            "NEW_EVENT",
+            "DUPLICATE",
+            "EVENT_UPDATE",
+            "NOTIFY_SENT",
+            "NOTIFY_FAILED",
+            "API_ERROR",
+            "DB_ERROR"
+          ]
+        },
+        "source": { "type": "string" },
+        "message": { "type": "string" },
+        "severity": { "type": "string", "enum": ["INFO", "WARN", "ERROR"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "category", "source", "message", "severity", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/DeviceSettings" },
+      "description": "Per-user device notification and private location preferences"
+    },
+    "/users/{userId}/earthquakes/{earthquakeId}": {
+      "schema": { "$ref": "#/entities/EarthquakeRecord" },
+      "description": "Per-user synced and deduplicated BMKG/USGS earthquake history"
+    },
+    "/users/{userId}/notification_logs/{logId}": {
+      "schema": { "$ref": "#/entities/NotificationLog" },
+      "description": "Per-user notification delivery and test alert logs"
+    },
+    "/users/{userId}/system_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SystemLog" },
+      "description": "Per-user backend polling and processing telemetry logs"
+    }
+  }
+}

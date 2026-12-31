@@ -1,0 +1,6 @@
+{
+  "name": "Quake Alert Indonesia",
+  "description": "Real-time Indonesian earthquake monitoring and alert app integrating official BMKG and USGS feeds with risk scoring, interactive map, background notifications, Firestore persistence, and Gemini seismic analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

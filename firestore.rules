@@ -1,0 +1,198 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidDeviceSettings(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.notificationsEnabled is bool &&
+        data.nearQuakeAlert is bool &&
+        data.majorQuakeAlert is bool &&
+        data.allQuakesAlert is bool &&
+        data.soundEnabled is bool &&
+        data.vibrationEnabled is bool &&
+        data.minimumMagnitude is number && data.minimumMagnitude >= 1.0 && data.minimumMagnitude <= 9.5 &&
+        data.alertRadiusKm is int && data.alertRadiusKm >= 10 && data.alertRadiusKm <= 5000 &&
+        data.locationMode is string && data.locationMode in ['AUTO', 'MANUAL', 'DISABLED'] &&
+        (!('userLat' in data) || (data.userLat is number && data.userLat >= -90.0 && data.userLat <= 90.0)) &&
+        (!('userLon' in data) || (data.userLon is number && data.userLon >= -180.0 && data.userLon <= 180.0)) &&
+        (!('userLocationLabel' in data) || (data.userLocationLabel is string && data.userLocationLabel.size() <= 120)) &&
+        data.pollingIntervalSec is int && data.pollingIntervalSec >= 30 && data.pollingIntervalSec <= 300 &&
+        (!('deviceToken' in data) || (data.deviceToken is string && data.deviceToken.size() <= 256)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEarthquakeRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.externalId is string && data.externalId.size() >= 1 && data.externalId.size() <= 128 &&
+        data.sources is list && data.sources.size() >= 1 && data.sources.size() <= 2 &&
+        data.sources.hasOnly(['BMKG', 'USGS']) &&
+        data.magnitude is number && data.magnitude >= 0.0 && data.magnitude <= 10.5 &&
+        data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+        data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+        data.depthKm is number && data.depthKm >= 0.0 && data.depthKm <= 1000.0 &&
+        data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 300 &&
+        data.eventTimeMs is int && data.eventTimeMs > 0 &&
+        data.tsunamiStatus is string && data.tsunamiStatus in ['NONE', 'AVAILABLE', 'UNKNOWN'] &&
+        (!('tsunamiMessage' in data) || (data.tsunamiMessage is string && data.tsunamiMessage.size() <= 300)) &&
+        (!('feltReport' in data) || (data.feltReport is string && data.feltReport.size() <= 300)) &&
+        (!('shakemapUrl' in data) || (data.shakemapUrl is string && data.shakemapUrl.size() <= 500)) &&
+        (!('bmkgRefId' in data) || (data.bmkgRefId is string && data.bmkgRefId.size() <= 128)) &&
+        (!('usgsRefId' in data) || (data.usgsRefId is string && data.usgsRefId.size() <= 128)) &&
+        data.inIndonesia is bool &&
+        data.riskLevel is int && data.riskLevel >= 0 && data.riskLevel <= 3 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNotificationLog(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.earthquakeId is string && data.earthquakeId.size() >= 1 && data.earthquakeId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
+        data.magnitude is number && data.magnitude >= 0.0 && data.magnitude <= 10.5 &&
+        data.depthKm is number && data.depthKm >= 0.0 && data.depthKm <= 1000.0 &&
+        (!('distanceKm' in data) || (data.distanceKm is number && data.distanceKm >= 0.0 && data.distanceKm <= 25000.0)) &&
+        data.riskLevel is int && data.riskLevel >= 0 && data.riskLevel <= 3 &&
+        data.source is string && data.source.size() >= 1 && data.source.size() <= 64 &&
+        data.status is string && data.status in ['SENT', 'SKIPPED', 'FAILED', 'TEST'] &&
+        data.testNotification is bool &&
+        (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 300)) &&
+        isValidTimestamp(data.sentAt);
+    }
+
+    function isValidSystemLog(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.category is string && data.category in [
+          'API_FETCH', 'NEW_EVENT', 'DUPLICATE', 'EVENT_UPDATE',
+          'NOTIFY_SENT', 'NOTIFY_FAILED', 'API_ERROR', 'DB_ERROR'
+        ] &&
+        data.source is string && data.source.size() >= 1 && data.source.size() <= 64 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 400 &&
+        data.severity is string && data.severity in ['INFO', 'WARN', 'ERROR'] &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && isValidId(settingId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidId(settingId) &&
+        incoming().keys().hasAll([
+          'userId', 'notificationsEnabled', 'nearQuakeAlert', 'majorQuakeAlert',
+          'allQuakesAlert', 'soundEnabled', 'vibrationEnabled', 'minimumMagnitude',
+          'alertRadiusKm', 'locationMode', 'pollingIntervalSec', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'notificationsEnabled', 'nearQuakeAlert', 'majorQuakeAlert',
+          'allQuakesAlert', 'soundEnabled', 'vibrationEnabled', 'minimumMagnitude',
+          'alertRadiusKm', 'locationMode', 'userLat', 'userLon', 'userLocationLabel',
+          'pollingIntervalSec', 'deviceToken', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidDeviceSettings(incoming(), userId);
+      allow update: if isOwner(userId) &&
+        isValidId(settingId) &&
+        isValidDeviceSettings(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'notificationsEnabled', 'nearQuakeAlert', 'majorQuakeAlert',
+          'allQuakesAlert', 'soundEnabled', 'vibrationEnabled', 'minimumMagnitude',
+          'alertRadiusKm', 'locationMode', 'userLat', 'userLon', 'userLocationLabel',
+          'pollingIntervalSec', 'deviceToken', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(settingId);
+    }
+
+    match /users/{userId}/earthquakes/{earthquakeId} {
+      allow get: if isOwner(userId) && isValidId(earthquakeId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidId(earthquakeId) &&
+        incoming().keys().hasAll([
+          'userId', 'externalId', 'sources', 'magnitude', 'latitude', 'longitude',
+          'depthKm', 'locationName', 'eventTimeMs', 'tsunamiStatus',
+          'inIndonesia', 'riskLevel', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'externalId', 'sources', 'magnitude', 'latitude', 'longitude',
+          'depthKm', 'locationName', 'eventTimeMs', 'tsunamiStatus', 'tsunamiMessage',
+          'feltReport', 'shakemapUrl', 'bmkgRefId', 'usgsRefId',
+          'inIndonesia', 'riskLevel', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidEarthquakeRecord(incoming(), userId);
+      allow update: if isOwner(userId) &&
+        isValidId(earthquakeId) &&
+        isValidEarthquakeRecord(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().externalId == existing().externalId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'sources', 'magnitude', 'latitude', 'longitude', 'depthKm', 'locationName',
+          'eventTimeMs', 'tsunamiStatus', 'tsunamiMessage', 'feltReport', 'shakemapUrl',
+          'bmkgRefId', 'usgsRefId', 'inIndonesia', 'riskLevel', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(earthquakeId);
+    }
+
+    match /users/{userId}/notification_logs/{logId} {
+      allow get: if isOwner(userId) && isValidId(logId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidId(logId) &&
+        incoming().keys().hasAll([
+          'userId', 'earthquakeId', 'title', 'body', 'magnitude', 'depthKm',
+          'riskLevel', 'source', 'status', 'testNotification', 'sentAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'earthquakeId', 'title', 'body', 'magnitude', 'depthKm',
+          'distanceKm', 'riskLevel', 'source', 'status', 'testNotification',
+          'errorMessage', 'sentAt'
+        ]) &&
+        isValidNotificationLog(incoming(), userId);
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(logId);
+    }
+
+    match /users/{userId}/system_logs/{logId} {
+      allow get: if isOwner(userId) && isValidId(logId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidId(logId) &&
+        incoming().keys().hasAll(['userId', 'category', 'source', 'message', 'severity', 'createdAt']) &&
+        incoming().keys().hasOnly(['userId', 'category', 'source', 'message', 'severity', 'createdAt']) &&
+        isValidSystemLog(incoming(), userId);
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(logId);
+    }
+  }
+}
