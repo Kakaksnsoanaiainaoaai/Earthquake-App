@@ -86,9 +86,19 @@ jobs:
           sdkmanager --install "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
           ls -la "${SDK_DIR}/platforms" "${SDK_DIR}/build-tools"
 
-      - name: Ensure Gradle Wrapper is executable
+      - name: Setup Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.3.1"
+          cache-disabled: true
+
+      - name: Ensure Gradle Wrapper is available & executable
         run: |
           set -euo pipefail
+          if [ ! -f "./gradlew" ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "Gradle Wrapper not found in repository; generating Gradle 9.3.1 wrapper..."
+            gradle wrapper --gradle-version 9.3.1 --distribution-type bin --no-daemon
+          fi
           chmod +x ./gradlew
           test -f gradle/wrapper/gradle-wrapper.jar || { echo "::error::gradle/wrapper/gradle-wrapper.jar is missing"; exit 1; }
           ./gradlew --version

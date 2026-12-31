@@ -68,9 +68,19 @@ jobs:
           fi
           ls -lh debug.keystore
 
-      - name: Ensure Gradle Wrapper is executable & print diagnostics
+      - name: Setup Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.3.1"
+          cache-disabled: true
+
+      - name: Ensure Gradle Wrapper is available, executable & print diagnostics
         run: |
           set -euo pipefail
+          if [ ! -f "./gradlew" ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "Gradle Wrapper not found in repository; generating Gradle 9.3.1 wrapper..."
+            gradle wrapper --gradle-version 9.3.1 --distribution-type bin --no-daemon
+          fi
           chmod +x ./gradlew scripts/verify-android-build.sh
           echo "=== ENVIRONMENT DIAGNOSTICS ==="
           java -version
